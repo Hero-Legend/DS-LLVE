@@ -1,9 +1,13 @@
-# Only the source files and usage instructions belong in this directory.
+# Allow only source, tests, build instructions, documentation and the license.
 *
 !/.gitignore
 !/CMakeLists.txt
 !/README.md
+!/LICENSE
 !/include/
 !/include/ds_llve.hpp
 !/examples/
 !/examples/filter.cpp
+!/tests/
+!/tests/test_enhancer.cpp
+!/tests/test_stream.py
