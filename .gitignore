@@ -1,0 +1,9 @@
+# Only the source files and usage instructions belong in this directory.
+*
+!/.gitignore
+!/CMakeLists.txt
+!/README.md
+!/include/
+!/include/ds_llve.hpp
+!/examples/
+!/examples/filter.cpp
