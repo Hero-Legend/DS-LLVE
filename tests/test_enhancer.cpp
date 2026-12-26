@@ -103,11 +103,15 @@ void boundaries() {
 }
 
 void invalidInputs() {
-    Enhancer enhancer;
+    Enhancer enhancer, reference;
+    enhancer.process(scene(0));
+    reference.process(scene(0));
     for (const auto& input : {cv::Mat(), cv::Mat(8, 8, CV_32F), cv::Mat(1, 81, CV_8UC3)}) {
         try {
             enhancer.process(input);
         } catch (const std::invalid_argument&) {
+            require(equalPixels(enhancer.process(scene(1)), reference.process(scene(1))),
+                    "Rejected input changed the stream state");
             continue;
         }
         throw std::runtime_error("Invalid frame was accepted");

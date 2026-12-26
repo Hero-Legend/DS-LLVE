@@ -1,7 +1,8 @@
-"""Exercise the compiled BGR24 stream filter using only in-memory input."""
+"""Check the BGR24 filter and optional file tools with generated frames."""
 
+import argparse
 import subprocess
-import sys
+import tempfile
 from pathlib import Path
 
 
@@ -10,7 +11,7 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def main(executable):
+def check_stream(executable):
     width, height = 96, 54
     size = width * height * 3
     dimensions = (str(width), str(height))
@@ -40,7 +41,51 @@ def main(executable):
         require(run(b"", args=invalid, status=1) == b"", "Invalid size produced output")
 
 
+def check_media(stream, image, video, ffmpeg):
+    def run(*args, data=b"", status=0):
+        proc = subprocess.run(args, input=data, capture_output=True, timeout=30)
+        require(proc.returncode == status, f"{args[0]}: {proc.returncode} {proc.stderr!r}")
+        return proc.stdout
+
+    width, height = 96, 54
+    frames = [
+        bytes([12 + i, 18 + i, 9 + i]) * (width * height - 1) + bytes([252, 7, 29])
+        for i in range(8)
+    ]
+    raw = b"".join(frames)
+    reference = run(stream, str(width), str(height), data=raw)
+    require(len(reference) == len(raw) and reference != raw, "Invalid reference stream")
+    fresh = run(stream, str(width), str(height), data=frames[-1])
+    require(reference[-len(fresh):] != fresh, "Test sequence lacks temporal variation")
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for tool, ext, codec, data in [
+            (image, ".png", ["-c:v", "png"], frames[0]),
+            (video, ".mkv", ["-c:v", "ffv1", "-pix_fmt", "bgr0"], raw),
+        ]:
+            src, dst = root / ("in file" + ext), root / ("out file" + ext)
+            run(ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+                "-s", f"{width}x{height}", "-r", "25", "-i", "-", *codec, src, data=data)
+            run(tool, src, dst)
+            decoded = run(ffmpeg, "-v", "error", "-i", dst, "-vsync", "0",
+                          "-f", "rawvideo", "-pix_fmt", "bgr24", "-")
+            require(decoded == reference[:len(data)], f"{ext} differs from stream output")
+            before = dst.read_bytes()
+            run(tool, src, dst, status=1)
+            require(dst.read_bytes() == before, "Existing output changed")
+            run(tool, src, root / "invalid.ext", status=1)
+            run(tool, root / "missing", root / ("missing" + ext), status=1)
+            run(tool, status=2)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: python test_stream.py PATH_TO_FILTER")
-    main(Path(sys.argv[1]).resolve(strict=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stream", type=Path)
+    parser.add_argument("--media", nargs=3, type=Path, metavar=("IMAGE", "VIDEO", "FFMPEG"))
+    args = parser.parse_args()
+    stream = args.stream.resolve(strict=True)
+    if args.media:
+        check_media(stream, *(path.resolve(strict=True) for path in args.media))
+    else:
+        check_stream(stream)

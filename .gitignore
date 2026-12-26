@@ -4,10 +4,12 @@
 !/CMakeLists.txt
 !/README.md
 !/LICENSE
-!/include/
-!/include/ds_llve.hpp
+!/enhance_image.cpp
+!/enhance_video.cpp
+!/core/
+!/core/ds_llve.hpp
 !/examples/
-!/examples/filter.cpp
+!/examples/stream_filter.cpp
 !/tests/
 !/tests/test_enhancer.cpp
 !/tests/test_stream.py

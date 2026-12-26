@@ -1,44 +1,88 @@
-# DS-LLVE
+# DS-LLVE: Dual-State Low-Light Video Enhancement
 
-A CPU filter for low-light BGR video. It processes one decoded frame at a time
-and keeps state between calls. No weights, configuration files or sample
-downloads are required.
+DS-LLVE enhances low-light images and video on the CPU. It tracks exposure
+and illumination across frames and filters the current frame according to
+the requested gain. A shared color-channel gain protects highlights.
+No training, model weights or configuration files are required.
 
-## Files
+[Build](#build) | [Image](#enhance-an-image) | [Video](#enhance-a-video) | [C++ API](#frame-api) | [Raw streams](#raw-bgr-streams) | [Tests](#run-the-tests)
+
+## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `include/ds_llve.hpp` | Header-only C++ API |
-| `examples/filter.cpp` | Command-line filter for packed BGR24 streams |
-| `tests/test_enhancer.cpp` | In-memory sequence and state checks |
-| `tests/test_stream.py` | Optional checks for the compiled stream filter |
-| `CMakeLists.txt` | Interface library, example and CTest registration |
-| `LICENSE` | MIT license |
-| `.gitignore` | Allowlist for source, tests, documentation and the license |
+| [enhance_image.cpp](enhance_image.cpp) | Enhance a single image and save a PNG |
+| [enhance_video.cpp](enhance_video.cpp) | Decode, enhance and write a video file |
+| [core/ds_llve.hpp](core/ds_llve.hpp) | Header-only C++ API |
+| [examples/stream_filter.cpp](examples/stream_filter.cpp) | Packed BGR24 filter for binary pipes |
+| [tests/test_enhancer.cpp](tests/test_enhancer.cpp) | In-memory checks for frame handling and state |
+| [tests/test_stream.py](tests/test_stream.py) | Stream and file tool checks |
+| [CMakeLists.txt](CMakeLists.txt) | Build options and CTest registration |
+| [.gitignore](.gitignore) | Allowlist of project files |
+| [LICENSE](LICENSE) | MIT license |
 
 ## Build
 
-Use a C++17 compiler, CMake 3.16 or later and the OpenCV 4 C++ development
-files for `core` and `imgproc`. A Python OpenCV package alone does not provide
-these files. If needed, set `OpenCV_DIR` to the directory containing
-`OpenCVConfig.cmake` when configuring.
+Use a C++17 compiler with `std::filesystem` support, CMake 3.16 or later and
+the OpenCV 4 C++ development files. The core needs `core` and `imgproc`.
+The two file tools also need `imgcodecs` and `videoio`. A Python OpenCV package
+alone does not provide these files. If needed, set `OpenCV_DIR` to the directory
+containing `OpenCVConfig.cmake` when configuring.
 
-Run from the project root. These commands put generated files outside it.
+Run these commands from the project root.
 
 ```sh
 cmake -S . -B ../dsllve-build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build ../dsllve-build --config Release
 ```
 
-The `ds_llve` interface target supplies the header path, C++ standard and
-OpenCV dependencies. The `dsllve` executable is the example. Multi-configuration
-generators usually put it under `Release/`. On Windows, use `dsllve.exe` and
-make sure the OpenCV DLLs are on the executable search path. If using MinGW
-in Git Bash, put the matching compiler runtime ahead of Git's DLLs in `PATH`.
+The commands below assume a single-configuration generator. For Visual Studio,
+use the executables in `../dsllve-build/Release/` with the `.exe` suffix.
+Make sure OpenCV DLLs are on the executable search path. For MinGW in Git
+Bash, put the matching compiler runtime ahead of Git's DLLs in `PATH`.
 
-To use only the interface target, configure with
-`-DDS_LLVE_BUILD_EXAMPLE=OFF -DBUILD_TESTING=OFF`. You can also include the
-header directly and link OpenCV in your application.
+To build only the raw filter and core tests, add `-DDS_LLVE_BUILD_MEDIA=OFF`.
+To use only the `ds_llve` interface target, also set
+`-DDS_LLVE_BUILD_EXAMPLE=OFF -DBUILD_TESTING=OFF`. Applications using the
+header directly should add `core/` to their include path and link OpenCV.
+
+## Enhance an image
+
+```sh
+../dsllve-build/enhance_image input.jpg enhanced.png
+```
+
+The tool decodes one local image as 8-bit BGR, applies the enhancer with
+fresh state and writes a PNG at the decoded dimensions. Alpha and image
+metadata are discarded. Higher bit depths are converted to 8 bits on read.
+
+## Enhance a video
+
+```sh
+../dsllve-build/enhance_video input.mp4 enhanced.mp4
+```
+
+Use a local video with a fixed, even width and height and a valid frame rate.
+The tool opens the first decoded frame, creates a writer at the reported
+frame rate and processes frames in order with one enhancer per invocation.
+Odd dimensions are rejected to prevent silent cropping by video backends.
+
+| Output suffix | Requested codec | Use |
+| --- | --- | --- |
+| `.mp4` | MPEG-4 Part 2 (`mp4v`) | Compressed playback |
+| `.avi` | Motion JPEG (`MJPG`) | Frame-by-frame compressed output |
+| `.mkv` | FFV1 | Lossless coding where supported |
+
+Codec support and color conversion depend on the OpenCV backend. Lossy
+encoding can change pixel values. The output is video only, at a constant
+rate. Audio, metadata and variable frame timestamps are discarded. Use the
+[frame API](#frame-api) with a timestamp-aware writer if you need them.
+
+For both file tools, use lowercase output suffixes and a new filename in an
+existing directory. Run either tool with `--help` for usage. They reject
+existing output files and return a nonzero status on detected errors. A
+failed write can leave a partial file. OpenCV can report a decode error as
+end of input, so check the output frame count for important conversions.
 
 ## Frame API
 
@@ -67,13 +111,17 @@ enhancer.reset();  // Before reusing this instance for another clip
   A width or height change resets state automatically. Resetting before
   every frame disables temporal continuity.
 
-## Process a video
+## Raw BGR streams
 
-The executable reads **raw bytes**, not a video container. For each complete
-frame it reads and writes exactly `WIDTH * HEIGHT * 3` bytes, in row-major
-B, G, R order without headers or padding. Each dimension must be an integer
-from 1 to 16384, subject to the aspect ratio limit above. Use one process per
-clip at a fixed resolution. Restart it to reset state.
+Use the optional `dsllve` executable to control decoding and encoding with
+FFmpeg. It reads and writes **raw bytes**. Each complete frame has exactly
+`WIDTH * HEIGHT * 3` bytes in row-major B, G, R order without headers or
+padding. Each dimension must be an integer from 1 to 16384, subject to the
+aspect ratio limit above. Use one process per clip at a fixed resolution.
+Restart it to reset state.
+
+<details>
+<summary>FFmpeg pipeline and output checks</summary>
 
 ### 1. Inspect the input
 
@@ -140,6 +188,8 @@ diagnostics to standard error. It exits with 0 at clean end of input, 2 for
 an incorrect argument count and 1 for invalid dimensions, a partial final
 frame or a caught processing error. A partial frame is never written.
 
+</details>
+
 ## Run the tests
 
 After building with testing enabled, run from the project root:
@@ -153,23 +203,38 @@ After building with testing enabled, run from the project root:
   repeatable playback, explicit and automatic reset, black and highlight
   handling, clipping and invalid inputs. A continuous run must differ from
   a fresh start for the reset sequence. Checks remain active in Release builds.
-- `stream` runs when the example is enabled and CMake finds Python 3.8 or later.
-  It uses only the Python standard library. It checks byte counts, binary
-  channel order, fresh processes, empty input, incomplete frames and invalid
-  arguments. To run it directly after setting `FILTER`, use
-  `python3 tests/test_stream.py "$FILTER"`.
+- `stream` runs when the raw filter is enabled and CMake finds Python 3.8
+  or later. It checks byte counts, channel order, fresh processes, empty
+  input, incomplete frames and invalid arguments.
+- `image_help` and `video_help` check the file tools' help commands when built.
+- `media` is registered when both file tools, the raw filter, Python and
+  FFmpeg are available. It requires PNG and lossless BGR FFV1 support in
+  both OpenCV and FFmpeg. It decodes the generated image and video, compares
+  their pixels byte for byte with the raw filter, and checks error handling
+  and overwrite protection. Set `FFMPEG_EXECUTABLE` at configure time if
+  FFmpeg is outside the search path.
 
-Both tests generate their own inputs at runtime. Neither requires FFmpeg,
-external media or stored reference outputs.
+The tests generate their own inputs at runtime. The Python checks use only
+the standard library and the specified executables. To run them directly
+from Bash after building, use:
+
+```bash
+BIN=../dsllve-build
+python3 tests/test_stream.py "$BIN/dsllve"
+python3 tests/test_stream.py "$BIN/dsllve" --media \
+  "$BIN/enhance_image" "$BIN/enhance_video" "$(command -v ffmpeg)"
+```
 
 ## Verification status
 
-The local machine lacked CMake, CTest and the OpenCV 4 C++ development files.
-A direct C++ build stopped at the missing `opencv2/core.hpp` header. The
-native build and CTest execution remain unverified.
+The local verification environment lacked CMake, CTest and the OpenCV 4 C++
+development files. The native build and CTest execution remain unverified.
 
-For a local check, we compiled the C++ sources with a temporary adapter that
-called OpenCV 5 through Python. We ran the synthetic API and stream tests
-directly and checked the FFmpeg workflow using a generated video. These checks
-passed under the adapter. They do not validate native OpenCV 4 compilation,
-linking or CTest registration. The adapter is not part of this project.
+Synthetic API, stream, image and video checks passed with a temporary adapter
+calling OpenCV 5 through Python. These checks cannot validate native OpenCV 4
+compilation, linking, codec support or CTest registration. The adapter is
+not part of this project.
+
+## License
+
+[MIT license](LICENSE)
